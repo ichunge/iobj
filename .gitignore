@@ -1,12 +1,13 @@
-# IntelliJ project files
+# IDE & OS
 .idea/
+.DS_Store
+
+# Dependencies
 node_modules/
-npm-debug.log.*
-dist.zip
-src/assets/imgs/
-dist/output/
-/dist-tests/
-/.nyc_output/
-.git/
-.ftp
 .pnpm-store/
+
+# Build & Test outputs
+dist/
+coverage/
+npm-debug.log*
+dist.zip
