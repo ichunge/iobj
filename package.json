@@ -1,45 +1,84 @@
 {
   "name": "iobj",
-  "version": "2.1.3",
-  "description": "对象修改状态和验证状态管理库",
+  "version": "3.0.0",
+  "description": "零依赖、框架无关的 Headless 状态与校验对象引擎",
   "type": "module",
   "engines": {
     "node": ">=18.19.1"
   },
-  "main": "./src/index.js",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md"
+  ],
   "exports": {
-    ".": "./src/index.js",
-    "./model.js": "./src/model.js",
-    "./field.js": "./src/field.js",
-    "./validate.js": "./src/validate.js"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./model": {
+      "types": "./dist/model.d.ts",
+      "import": "./dist/model.js"
+    },
+    "./field": {
+      "types": "./dist/field.d.ts",
+      "import": "./dist/field.js"
+    },
+    "./validate": {
+      "types": "./dist/validate.d.ts",
+      "import": "./dist/validate.js"
+    },
+    "./vue": {
+      "types": "./dist/vue/index.d.ts",
+      "import": "./dist/vue/index.js"
+    }
   },
   "scripts": {
-    "build": "npx tsc -p tsconfig.build.json",
-    "test":"npx vitest run tests/"
+    "clean": "rm -rf dist",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:typecheck": "vitest typecheck --run",
+    "prepublishOnly": "pnpm run clean && pnpm run build && pnpm run test"
   },
   "keywords": [
+    "headless",
+    "state",
     "validation",
     "dirty",
     "modified",
     "form",
     "model",
     "vue",
-    "zod"
+    "zod",
+    "standard-schema",
+    "typescript"
   ],
   "author": "chge",
-  "license": "MIT",
+  "license": "MITNC",
   "repository": {
     "type": "git",
-    "url": "https://github.com/imsasa/iobj.git"
+    "url": "https://github.com/ichunge/iobj.git"
   },
-  "dependencies": {
-    "mitt": "^3.0.1"
+  "peerDependencies": {
+    "vue": ">=3.3.0",
+    "zod": ">=3.0.0"
+  },
+  "peerDependenciesMeta": {
+    "vue": {
+      "optional": true
+    },
+    "zod": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@types/node": "^24.3.1",
     "typescript": "^5.9.2",
     "vue": "^3.5.26",
     "vitest": "^3.0.5",
-    "zod": "^3.0.0"
+    "zod": "^3.25.0"
   }
 }

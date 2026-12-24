@@ -1,241 +1,275 @@
 # iobj
 
-对象/表单的修改状态(dirty)与校验状态(valid)管理库（ESM）。
+零运行时依赖、框架无关（Headless）、TypeScript 优先的通用状态与校验对象引擎（ESM）。
 
-当前实现以 `Model/Field` 为核心：字段值写入后通过微任务批处理更新 `isDirty/isValid`，并通过事件同步到模型层聚合状态。
+`iobj` 不局限于表单——它面向一切需要 **修改追踪（`isDirty`）、交互状态（`isTouched`）、异步安全校验（`isValid` / `isValidating`）与基线回滚/固化（`reset` / `commit`）** 的交互对象场景：Web 表单、配置/设置面板、草稿编辑与增量保存（`PATCH`）、前端领域模型校验等。
 
-### 安装
+---
 
-#### 从 GitHub 安装
+## 核心特性
 
-```bash
-npm install github:ichunge/iobj
-# 或使用 pnpm
-pnpm add github:ichunge/iobj
-# 或使用 yarn
-yarn add github:ichunge/iobj
-```
+- **零运行时依赖**：核心仅使用标准 ES2022 API，内置强类型多参数事件总线。
+- **统一 `StatusNode` 自底向上聚合**：`isDirty`、`isTouched`、`isValidating`（布尔 OR 归约）与 `isValid`（三态 `false > undefined > true` 短路归约）共享统一冒泡协议，天然支持任意深度嵌套 `Model` 与 `Model[]` 集合。
+- **原生支持 Standard Schema**：开箱兼容 Zod（v3.24+ / v4）、Valibot、ArkType，并支持通过 `registerValidateAdapter` 接入自定义校验库。
+- **异步校验竞态防护**：内置自增版本号防乱序覆盖、`AbortSignal` 中止过期请求、字段级 `debounce` 防抖与 `isValidating` 聚合。
+- **四元通用生命周期**：`validate()` / `apply(action, opts?)` / `commit()` / `reset(nextInitData?)`，支持增量提取 `getDirtyValues()` 与纯数据导出 `toJSON()`。
+- **一等公民 TypeScript + 薄框架适配**：深度泛型推导 `value`、`fields`、`modified`、`touched`、`validation`，内置 `iobj/vue` 实现 Vue 3 零样板代码响应式集成。
 
+---
 
-#### 安装依赖
-
-如需使用默认校验适配器（Zod）：
+## 安装
 
 ```bash
-npm i zod
+pnpm add iobj
+# 或 npm / yarn
+npm install iobj
 ```
 
-### 快速开始（Model）
+可选同行依赖（按需安装）：
 
-```js
-import defineModel from 'iobj/model'
-import { z } from 'zod'
+```bash
+# 如使用 Zod / Valibot / ArkType 规则
+pnpm add zod
 
-const User = defineModel({
-  name: { defaultValue: '', rule: z.string().min(2, '至少 2 个字符') },
-  email: { defaultValue: '', rule: z.string().email('邮箱格式不正确') },
-  age: { defaultValue: 0 },
-})
-
-const u = new User({ name: 'Li' })
-
-u.value.name = 'A'              // 写入会触发微任务：dirty 计算 + validate()
-await u.sync()                  // 等待微任务执行完，确保状态已刷新
-
-console.log(u.isDirty)          // true/false
-console.log(u.modified.name)    // true/false
-
-await u.validate(true)          // skipEmpty=true：空值跳过校验（保持当前 isValid）
-console.log(u.isValid)          // undefined | true | false
-console.log(u.validation.name)  // { isValid: undefined|true|false, validation: [...] }
+# 如使用 Vue 3 薄适配层 (iobj/vue)
+pnpm add vue
 ```
 
-### 定义 Field（defineField）
+---
 
-`defineField(name, opts)` 返回一个可实例化的 Field 类（构造参数为初始值）。
+## 导出入口
 
-```js
-import defineField from 'iobj/field.js'
+`package.json` 提供以下规范化 ESM 子路径导出（均附带 `.d.ts` 类型定义）：
+
+- `iobj`：全量核心导出（`defineModel`、`defineField`、`Model`、`Field`、`StatusNode`、`registerValidateAdapter` 等）
+- `iobj/model`：`defineModel`、`Model`
+- `iobj/field`：`defineField`、`defineFields`、`Field`
+- `iobj/validate`：`ValidateAdapter`、`registerValidateAdapter`、`unregisterValidateAdapter` 等
+- `iobj/vue`：`useModel`、`useField`、`toRawNode`（Vue 3 响应式薄适配层）
+
+---
+
+## 快速开始
+
+### 1. 纯 Headless 用法（Vanilla / Node / 任意框架）
+
+```ts
+import { defineModel } from 'iobj'
 import { z } from 'zod'
 
-const Email = defineField('email', {
+const User = defineModel(
+  'User',
+  {
+    name: {
+      defaultValue: '',
+      format: (v: string) => v.trim(),
+      rule: z.string().min(2, '至少 2 个字符'),
+    },
+    email: {
+      defaultValue: '',
+      rule: z.string().email('邮箱格式不正确'),
+    },
+    age: 18, // 原始值简写：等价于 { defaultValue: 18 }
+  },
+  {
+    validateOn: 'change', // 'change' | 'touch' | 'touched' | 'manual'
+  },
+)
+
+const user = new User({ name: 'Li' })
+
+user.value.name = 'A'
+await user.sync() // 等待微任务与在途异步校验全部完成
+
+console.log(user.isDirty)          // true
+console.log(user.modified.name)    // true
+console.log(user.isValid)          // false
+console.log(user.validation.name)  // { isValid: false, errors: [{ message: '至少 2 个字符', ... }], isValidating: false }
+
+// 修正后通过 apply() 校验并应用变更
+user.value.name = 'Alice'
+user.value.email = 'alice@example.com'
+
+await user.apply(
+  async (data) => {
+    // data 为纯对象（剥离 Proxy 与 getter/setter）
+    console.log('脏字段增量:', user.getDirtyValues())
+    await saveToServer(data)
+  },
+  { autoCommit: true }, // 执行成功后自动更新基线，isDirty 归零
+)
+```
+
+### 2. Vue 3 零样板代码集成（`iobj/vue`）
+
+```vue
+<script setup lang="ts">
+import { useModel } from 'iobj/vue'
+import { User } from './user-model'
+
+// 自动桥接 Core 变更到 Vue 响应式系统，组件卸载自动 destroy() 释放资源
+const form = useModel(User)
+
+const onSubmit = () =>
+  form.apply(
+    async (data) => {
+      await api.saveUser(data)
+    },
+    { autoCommit: true },
+  )
+</script>
+
+<template>
+  <form @submit.prevent="onSubmit">
+    <input v-model="form.value.name" @blur="form.fields.name.touch()" />
+    <span v-if="form.validation.name.isValid === false">
+      {{ form.validation.name.errors[0]?.message }}
+    </span>
+
+    <button type="submit" :disabled="form.isValidating || form.isPending">
+      {{ form.isPending ? '保存中...' : '保存' }}
+    </button>
+    <button type="button" @click="form.reset()">重置</button>
+  </form>
+</template>
+```
+
+完整示例见 [demo/vue3-demo/src/index.vue](./demo/vue3-demo/src/index.vue)。
+
+---
+
+## 核心概念与进阶能力
+
+### 统一状态聚合（`StatusNode`）
+
+`Field` 与 `Model` 均继承 `StatusNode`，拥有一致的状态属性与自底向上冒泡规则：
+
+| 状态 | 类型 | 聚合规则 |
+| :--- | :--- | :--- |
+| `isDirty` | `boolean` | 任一子节点为 `true` → `true`，否则 `false` |
+| `isTouched` | `boolean` | 任一子节点为 `true` → `true`，否则 `false` |
+| `isValidating` | `boolean` | 任一子节点或模型自身在校验中 → `true` |
+| `isValid` | `boolean \| undefined` | 优先级 `false > undefined > true`（自动排除 `disabled` / `hidden` 子节点） |
+
+### 字段配置（`defineField`）
+
+```ts
+import { defineField } from 'iobj'
+
+const Username = defineField('username', {
   defaultValue: '',
-  format: (v) => String(v ?? '').trim(),
-  rule: z.string().email('邮箱格式不正确'), // 未指定 validator 时默认使用 zod 适配器
+  parse: (v) => String(v ?? ''),        // 写入时立即执行
+  format: (v) => v.trim(),              // 默认在 touch() 时执行（可用 formatOn: 'change' 改写）
+  transform: (v) => v.toLowerCase(),    // toJSON() / getDirtyValues() 输出时执行
+  validateOn: 'touched',                // 'change' | 'touch' | 'touched' | 'manual'
+  debounce: 250,                        // 自动校验防抖（毫秒）
+  deps: ['otherField'],                 // 关联字段变化时自动重检
+  disabled: (model) => false,           // 支持布尔值或动态计算函数
+  readonly: false,
+  hidden: false,
+  validator: async (val, { model, field, signal }) => {
+    // 可直接将 signal 传给 fetch，旧请求会自动 abort
+    const res = await fetch(`/api/check?name=${val}`, { signal })
+    if (!res.ok) throw new Error('用户名已存在')
+    return true
+  },
 })
-
-const f = new Email('  a@b.com  ')
-await f.sync?.()
-await f.validate()
-console.log(f.value)       // 'a@b.com'
-console.log(f.isDirty)     // true/false
-console.log(f.isValid)     // undefined | true | false
-console.log(f.validation)  // [] | [ { message }, ... ]
 ```
 
-`opts` 配置：
+### 跨字段校验与模型级规则
 
-- `defaultValue`: 未传入构造参数时的默认值（支持函数）
-- `format(value)`: 初始化/写入时格式化（例如 trim、toUpperCase 等）
-- `validator`:
-  - 传函数：`async (val) => true` 或 `throw new Error(message)`（失败必须 throw）
-  - 传字符串：校验适配器名（默认 `zod`）
-- `rule`: 规则对象，交给适配器执行（例如 Zod schema）
-- 其他字段：会 `Object.assign` 到字段实例上（可用于扩展元信息）
-
-### vue
-https://ichunge.github.io/iobj/index.html
-
-https://github.com/ichunge/iobj/blob/master/demo/vue3-demo/src/index.vue
-
-### 定义 Model（defineModel）
-
-`defineModel([name], fields)` 返回一个可实例化的 Model 类（构造参数为初始数据）。
-
-```js
-import defineModel from 'iobj/src/model.js'
-import defineField from '@ilearn/iobj/src/field.js'
+```ts
+import { defineModel } from 'iobj'
 import { z } from 'zod'
 
-const Age = defineField('age', { defaultValue: 0, rule: z.number().min(0, '年龄不能为负') })
-
-const User = defineModel('User', {
-  name: { defaultValue: '', rule: z.string().min(2, '至少 2 个字符') },
-  email: { defaultValue: '', rule: z.string().email('邮箱格式不正确') },
-  age: Age,          // 也可以直接复用已定义的 Field 类
-  enabled: true,     // 原始值简写：等价于 { defaultValue: true }
+// 方式 1：字段 deps + 上下文 { model }
+const PasswordForm = defineModel({
+  password: { defaultValue: '', rule: z.string().min(6) },
+  confirmPassword: {
+    defaultValue: '',
+    deps: ['password'],
+    validator: (val: string, { model }) => {
+      if (val !== model?.value.password) throw new Error('两次密码不一致')
+      return true
+    },
+  },
 })
 
-const u = new User({ name: 'Li' }) // 传入的初始值会作为各字段 initVal 基线
+// 方式 2：Model 级 schema（按 issue.path 自动分发错误至对应字段，无 path 错误挂载到 model.errors）
+const DateRange = defineModel(
+  { start: 10, end: 5 },
+  {
+    schema: z.object({ start: z.number(), end: z.number() }).refine((d) => d.end >= d.start, {
+      message: '结束值不能小于开始值',
+      path: ['end'],
+    }),
+  },
+)
 ```
 
-`fields` 支持两种形态：
+### 嵌套模型与数组字段
 
-- 对象：`{ [fieldName]: fieldCfg }`
-  - `fieldCfg` 可以是 Field 配置对象、已定义的 Field 类、或原始值简写（转为 `{ defaultValue: xxx }`）
-- 数组：`[fieldCfg, ...]`
-  - `fieldCfg` 可以是已定义的 Field 类
-  - 或包含 `name` 的配置对象：`{ name: 'x', defaultValue: 1, ... }`
+- **嵌套 `Model`**：`defineModel({ address: AddressModel })` 支持 `user.value.address = { city: 'Shanghai' }` 局部赋值而不破坏代理，`isDirty` / `isTouched` / `isValidating` / `isValid` 自动向上冒泡，`toJSON()`、`getDirtyValues()`、`reset()`、`commit()` 全链路联动。
+- **数组字段**：数组字段值自动包裹深度代理，直接使用原生数组方法（`push` / `splice` 等）即可触发脏检查与校验；当数组元素为 `Model` 实例时，子模型状态同样自动冒泡到父模型。
 
-### 概念与状态结构
+### 外部/服务端错误注入
 
-- **Field（字段实例）**
-  - `field.value`: 当前值（写入会触发微任务批处理）
-  - `field.initVal`: 初始化值（构造时格式化后的基线）
-  - `field.isDirty`: 是否相对 `initVal` 发生变化
-  - `field.isValid`: `undefined | true | false`
-  - `field.validation`: 验证错误结果数组（失败时写入；通过时清空 `[]`）
+```ts
+model.setErrors({ email: '该邮箱已被注册' })
+model.setModelErrors('当前账户状态异常')
+model.clearErrors('external') // 也可在字段下次编辑时自动清除
+```
 
-- **Model（模型实例）**
-  - `model.value`: 纯数据对象（每个 key 都代理到对应 Field）
-  - `model.fields`: 字段实例映射（`{ [name]: FieldInstance }`）
-  - `model.modified`: 字段 dirty 映射（`{ [name]: boolean }`）
-  - `model.validation`: 字段 valid 映射（`{ [name]: { isValid: boolean|undefined, validation: Error[] } }`）
-  - `model.isDirty`: `modified` 的聚合（任一字段为 `true` 则为 `true`）
-  - `model.isValid`: 三态聚合
-    - 任一字段为错误数组（失败）→ `false`
-    - 否则任一字段为 `undefined`（未验证）→ `undefined`
-    - 否则 → `true`
+### 事件与 Headless 订阅层
 
-### 校验（Field / Model）
+```ts
+const off1 = model.on('modifiedChange', (isDirty, node) => {})
+const off2 = model.on('validChange', (isValid, node) => {})
+const off3 = model.on('statusChange', (key, val, node) => {})
 
-#### Field 校验
-
-```js
-import defineField from '../field.js'
-import { z } from 'zod'
-
-const Email = defineField('email', {
-  defaultValue: '',
-  rule: z.string().email('邮箱格式不正确'),
+// 通用快照订阅（兼容 React useSyncExternalStore / 自定义 UI 桥接）
+const unsub = model.subscribe(() => {
+  const snap = model.getSnapshot()
+  console.log(snap)
 })
 
-const f = new Email()
-await f.validate()      // -> true/false/undefined
-console.log(f.validation)
+// 销毁释放所有监听器与在途定时器/请求
+model.destroy()
 ```
 
-字段配置项（`defineField(name, opts)`）核心字段：
+### 自定义校验适配器
 
-- `defaultValue`: 未传入构造参数时的默认值（支持函数）
-- `format(val)`: 写入/初始化时格式化（例如 trim、toUpperCase 等）
-- `validator`: 自定义校验函数（`async (val) => true` 或 `throw new Error(message)`）
-- `rule`: 规则对象（默认用 Zod `parseAsync`，失败时走 `e.errors`/`e.message` 解析）
+默认适配器优先识别 Standard Schema（`~standard`），其次兼容 Zod `parseAsync`。也可注册自定义适配器：
 
-#### Model 校验
+```ts
+import { registerValidateAdapter, defineField } from 'iobj'
 
-```js
-await model.validate() // 对所有字段执行 validate(skipEmpty)
-```
-
-注意：当前实现的 `Model` 校验是**字段级校验的聚合**，不包含额外的“模型级跨字段规则”。
-
-### sync：等待微任务刷新
-
-字段赋值/数组变异会把 dirty 计算与 validate 合并到同一个微任务中批处理；如果你在赋值后立刻读取 `isDirty/isValid`，应 `await instance.sync()`：
-
-```js
-model.value.name = 'next'
-await model.sync()
-console.log(model.isDirty, model.isValid)
-```
-
-### reset：回到初始化基线
-
-```js
-model.reset()
-// - 每个字段回到其 initVal（即实例化时的初始值）
-// - model.modified[*] 清为 false
-// - model.validation[*] 清为 undefined
-// - model.isDirty=false, model.isValid=undefined
-```
-
-### 数组字段
-
-当字段值为数组时，会代理 `push/pop/shift/unshift/splice/sort/reverse` 等变异方法，
-变异后同样走微任务批处理（建议 `await sync()` 后读取聚合状态）。
-
-### 事件（on/off）
-
-`Field` 与 `Model` 都继承 `Base`，提供事件订阅：
-
-```js
-const off = model.on('modifiedChange', (isDirty) => {
-  console.log('model dirty =>', isDirty)
+registerValidateAdapter('custom', async (value, rule) => {
+  return rule(value) // 返回 false 或 throw 均视为校验失败
 })
 
-// Field 事件回调参数为：(isValid)
-const off2 = model.fields.name.on('validChange', (isValid) => {
-  console.log(model.fields.name.name, 'valid =>', isValid)
+const F = defineField('x', {
+  validator: 'custom',
+  rule: (v: string) => {
+    if (!v) throw new Error('必填')
+  },
 })
-
-off()
-off2()
 ```
 
-已使用的事件名：
+---
 
-- `modifiedChange`
-  - Field：`boolean`
-  - Model：`boolean`
-- `validChange`
-  - Field：`(undefined|true|false)`
-  - Model：`(undefined|true|false)`
+## v2 → v3 迁移指南（Breaking Changes）
 
-### 自定义校验适配器（非 Zod）
-
-默认适配器名为 `zod`，其行为等价于 `rule.parseAsync(value)`。
-你可以注册新的适配器，并通过 `validator` 传入适配器名 + `rule` 传入规则对象：
-
-```js
-import { registerValidateAdapter } from '../validate.js'
-import defineField from '../src/field.js'
-
-registerValidateAdapter('my', async (value, rule) => {
-  return rule(value) // 失败请 throw
-})
-
-const F = defineField('x', { validator: 'my', rule: (v) => { if (!v) throw new Error('必填') } })
-```
-
-
+1. **统一错误字段与结构**：
+   - `Field` 错误数组属性名由 `field.validation` 改为 **`field.errors`**（标准化为 `ValidationError[]`）；
+   - `model.validation[k]` 结构统一为 **`{ isValid, errors, isValidating }`**，且 `model.reset()` 不再将其置为 `undefined`。
+2. **`model.validate()` 默认全量校验**：
+   - v3 默认 `force = true`（确保跨字段依赖与动态规则不漏检）；如需跳过已校验的静态字段，可显式传 `model.validate({ force: false })`。
+3. **`format` 默认触发时机改为 `'touch'`**：
+   - 避免输入过程中 `trim()` / `Number()` 吞掉空格或负号；如需旧版写入即格式化行为，请设置 `formatOn: 'change'` 或改用 `parse`。
+4. **未注册适配器不再伪装为业务错误**：
+   - 传入未注册的 `validator` 适配器名时将抛出 `ValidateAdapterError`；移除旧版 `throw null` 特殊穿透约定。
+5. **导出路径规范化**：
+   - 统一使用 `iobj`、`iobj/model`、`iobj/field`、`iobj/validate`、`iobj/vue`（移除了 `src/` 内部路径直引）。
+6. **移除 `mitt` 依赖**：
+   - 事件回调原生支持多参数（例如 `(isDirty, node)`），并新增 `off()`、`subscribe()`、`getSnapshot()`、`destroy()`。
